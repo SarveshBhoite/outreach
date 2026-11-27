@@ -7,6 +7,48 @@
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  // Helper function: Fetch contact-info modal page directly from profile
+  async function fetchProfileContactInfo(profileUrl) {
+    let phone = '';
+    let email = '';
+    try {
+      // LinkedIn contact-info modal URL format: /in/<slug>/overlay/contact-info/
+      const cleanUrl = profileUrl.split('?')[0].replace(/\/+$/, '');
+      const contactUrl = `${cleanUrl}/overlay/contact-info/`;
+
+      const response = await fetch(contactUrl, {
+        method: 'GET',
+        headers: {
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        credentials: 'include' // uses the user's active LinkedIn session cookie
+      });
+
+      if (response.ok) {
+        const htmlText = await response.text();
+
+        // 1. Regex search for phone number (+91, Indian 10-digit, or international)
+        const phoneMatch = htmlText.match(/(?:Phone|Mobile|tel:)[\s\S]{1,120}?((?:\+91[\s.-]?|91[\s.-]?|0)?[6-9]\d{4}[\s.-]?\d{5}|\+?\d{10,15})/i) ||
+                           htmlText.match(/(?:\+91[\s.-]?|91[\s.-]?|0)?[6-9]\d{4}[\s.-]?\d{5}/);
+        if (phoneMatch) {
+          phone = phoneMatch[1] || phoneMatch[0];
+          phone = phone.replace(/[^\d+]/g, '').trim();
+        }
+
+        // 2. Regex search for email address
+        const emailMatch = htmlText.match(/mailto:([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i) ||
+                           htmlText.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+        if (emailMatch) {
+          email = emailMatch[1] || emailMatch[0];
+        }
+      }
+    } catch (e) {
+      console.log('[Outreach] Error fetching contact info overlay:', e.message);
+    }
+    return { phone, email };
+  }
+
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'PING') {
       sendResponse({ status: 'PONG', platform: 'LINKEDIN' });
@@ -128,6 +170,20 @@
 
           const emailMatch = cardText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
           if (emailMatch) email = emailMatch[0];
+
+          // If not visible directly on card snippet, fetch the LinkedIn contact-info overlay
+          if (!phone || !email) {
+            chrome.runtime.sendMessage({
+              action: 'SCRAPE_PROGRESS',
+              count: collectedLeads.size,
+              target: targetCount,
+              status: `Inspecting Contact info for ${fullName}...`,
+            });
+            const contactData = await fetchProfileContactInfo(cleanUrl);
+            if (!phone && contactData.phone) phone = contactData.phone;
+            if (!email && contactData.email) email = contactData.email;
+            await sleep(800); // graceful delay to respect LinkedIn rate limits
+          }
 
           const lead = {
             fullName,
