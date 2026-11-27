@@ -203,43 +203,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Download Direct CSV (with escaped phone strings to avoid Excel scientific notation)
+  // Download Direct CSV (with clean, minimal columns based on platform)
   downloadCsvBtn.addEventListener('click', () => {
     if (latestLeads.length === 0) return;
 
-    const headers = [
-      'Name / Business',
-      'Phone / WhatsApp',
-      'Email',
-      'Designation',
-      'Company',
-      'Address',
-      'City',
-      'Website',
-      'LinkedIn Profile',
-      'Google Rating',
-      'Search Query',
-    ];
+    let headers = [];
+    let rows = [];
 
-    const rows = latestLeads.map((l) => {
-      // Escape phone numbers as literal spreadsheet formulas to prevent 9.177E+11 scientific notation
-      const phoneVal = l.phoneNumber || l.formattedPhone || '';
-      const safePhone = phoneVal ? `="${phoneVal.replace(/"/g, '""')}"` : '""';
+    if (currentPlatform === 'GOOGLE_MAPS') {
+      // Clean Maps Columns: Name, Phone / WhatsApp, Address, Website, Google Rating, Search Query
+      headers = [
+        'Business Name',
+        'Phone / WhatsApp',
+        'Address',
+        'Website',
+        'Google Rating',
+        'Search Query',
+      ];
 
-      return [
-        `"${(l.businessName || l.fullName || '').replace(/"/g, '""')}"`,
-        safePhone,
-        `"${(l.email || '').replace(/"/g, '""')}"`,
-        `"${(l.designation || '').replace(/"/g, '""')}"`,
-        `"${(l.companyName || '').replace(/"/g, '""')}"`,
-        `"${(l.address || '').replace(/"/g, '""')}"`,
-        `"${(l.city || '').replace(/"/g, '""')}"`,
-        `"${(l.websiteUrl || '').replace(/"/g, '""')}"`,
-        `"${(l.linkedinUrl || '').replace(/"/g, '""')}"`,
-        `"${l.googleRating || ''}"`,
-        `"${(latestQuery || '').replace(/"/g, '""')}"`,
-      ].join(',');
-    });
+      rows = latestLeads.map((l) => {
+        const phoneVal = l.phoneNumber || l.formattedPhone || '';
+        const safePhone = phoneVal ? `="${phoneVal.replace(/"/g, '""')}"` : '""';
+
+        return [
+          `"${(l.businessName || '').replace(/"/g, '""')}"`,
+          safePhone,
+          `"${(l.address || '').replace(/"/g, '""')}"`,
+          `"${(l.websiteUrl || '').replace(/"/g, '""')}"`,
+          `"${l.googleRating || ''}"`,
+          `"${(latestQuery || '').replace(/"/g, '""')}"`,
+        ].join(',');
+      });
+    } else {
+      // Clean LinkedIn Columns: Name, Phone / WhatsApp, Email, LinkedIn Profile, Search Query
+      headers = [
+        'Full Name',
+        'Phone / WhatsApp',
+        'Email',
+        'LinkedIn Profile URL',
+        'Search Query',
+      ];
+
+      rows = latestLeads.map((l) => {
+        const phoneVal = l.phoneNumber || l.formattedPhone || '';
+        const safePhone = phoneVal ? `="${phoneVal.replace(/"/g, '""')}"` : '""';
+
+        return [
+          `"${(l.fullName || l.businessName || '').replace(/"/g, '""')}"`,
+          safePhone,
+          `"${(l.email || '').replace(/"/g, '""')}"`,
+          `"${(l.linkedinUrl || '').replace(/"/g, '""')}"`,
+          `"${(latestQuery || '').replace(/"/g, '""')}"`,
+        ].join(',');
+      });
+    }
 
     const csvContent = [headers.join(','), ...rows].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

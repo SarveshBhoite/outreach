@@ -233,28 +233,31 @@
           if (contactData.address) address = contactData.address;
           await sleep(600); // polite rate limit
 
+          // STRICT FILTER: If neither phone nor email is present, discard the candidate!
+          // We only save leads that have an actionable contact number or email.
+          if (!phone && !email) {
+            console.log(`[Outreach] Skipping ${fullName}: no phone or email available.`);
+            continue;
+          }
+
           const lead = {
             fullName,
             businessName: fullName,
-            designation: designation || 'Professional',
-            companyName: companyName || '',
-            city: city || 'India',
-            address: address || '',
-            linkedinUrl: cleanUrl,
             phoneNumber: phone || '',
             email: email || '',
+            linkedinUrl: cleanUrl,
             source: 'LINKEDIN',
             searchQuery: searchQuery || 'LinkedIn Search',
           };
 
           collectedLeads.set(cleanUrl, lead);
-          console.log('[Outreach] Successfully saved candidate:', lead);
+          console.log('[Outreach] Successfully saved candidate with contact:', lead);
 
           chrome.runtime.sendMessage({
             action: 'SCRAPE_PROGRESS',
             count: collectedLeads.size,
             target: targetCount,
-            status: `Found: ${fullName} (${phone || email || 'Profile link saved'})`,
+            status: `Collected: ${fullName} (${phone || email})`,
           });
         } catch (cardErr) {
           console.error('[Outreach] Error parsing candidate:', cardErr);

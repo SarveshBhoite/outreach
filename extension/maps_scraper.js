@@ -199,15 +199,18 @@
           const websiteBtn = card.querySelector('a[data-value="Website"], a[aria-label*="website" i]');
           if (websiteBtn) website = websiteBtn.href || '';
 
+          // STRICT FILTER: If no phone number is found on this business, discard it!
+          // We only save leads that have a valid contact number.
+          if (!phone) {
+            continue;
+          }
+
           const lead = {
             businessName: name,
-            category: category || 'Local Business',
+            phoneNumber: phone,
             address: address || '',
-            phoneNumber: phone || '',
             websiteUrl: website || '',
             googleRating: rating,
-            reviewCount: reviews,
-            googleMapsUrl: placeUrl || window.location.href,
             searchQuery: searchQuery || 'Google Maps Search',
           };
 
@@ -217,7 +220,7 @@
             action: 'SCRAPE_PROGRESS',
             count: collectedLeads.size,
             target: targetCount,
-            status: `Found: ${name} (${phone || 'Scanning...'})`,
+            status: `Collected: ${name} (${phone})`,
           });
         } catch (cardErr) {
           console.error('[Outreach] Error parsing card:', cardErr);
