@@ -17,6 +17,7 @@ export async function GET(request: Request) {
     const allParam = searchParams.get('all');
     const userFilterParam = searchParams.get('userId');
     const statusFilterParam = searchParams.get('leadStatus'); // PENDING, CONTACTED, DONE, CLOSED
+    const sourceFilterParam = searchParams.get('source'); // GOOGLE_MAPS, LINKEDIN
 
     const isAll = allParam === 'true';
     const page = Math.max(1, parseInt(pageParam || '1', 10));
@@ -42,6 +43,10 @@ export async function GET(request: Request) {
 
     if (statusFilterParam && statusFilterParam !== 'ALL') {
       whereClause.leadStatus = statusFilterParam;
+    }
+
+    if (sourceFilterParam && sourceFilterParam !== 'ALL') {
+      whereClause.source = sourceFilterParam;
     }
 
     const [totalCount, leads] = await Promise.all([

@@ -47,8 +47,17 @@ model Lead {
   user              User?          @relation("UserScrapedLeads", fields: [userId], references: [id], onDelete: SetNull)
   campaignId        String?
   campaign          Campaign?      @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  
+  // Lead Source & Search Query Link
+  source            String         @default("GOOGLE_MAPS") // "GOOGLE_MAPS" | "LINKEDIN"
+  searchQuery       String?        // Exact query used to scrape this lead (e.g. "service center in pune" or "Real Estate Founder Pune")
+  
+  // Business / Personal Identity
+  businessName      String         // For Google Maps: Business Name. For LinkedIn: Person Full Name
+  designation       String?        // Job Title (for LinkedIn)
+  companyName       String?        // Company / Organization (for LinkedIn)
+  linkedinUrl       String?        // Profile URL (for LinkedIn)
   placeId           String?        @unique
-  businessName      String
   category          String?
   address           String?
   city              String?

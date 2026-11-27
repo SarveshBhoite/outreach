@@ -66,6 +66,11 @@ interface TeamMember {
 
 interface Lead {
   id: string;
+  source?: 'GOOGLE_MAPS' | 'LINKEDIN';
+  searchQuery?: string;
+  designation?: string;
+  companyName?: string;
+  linkedinUrl?: string;
   userId?: string;
   user?: {
     id: string;
@@ -132,8 +137,9 @@ export default function OutreachDashboard() {
     totalClosed: 0,
   });
 
-  // Lead Filters (Status & Sales Rep Filter for Admin)
+  // Lead Filters (Status & Sales Rep Filter for Admin & Source Filter)
   const [leadStatusFilter, setLeadStatusFilter] = useState<'ALL' | 'PENDING' | 'CONTACTED' | 'DONE' | 'CLOSED'>('ALL');
+  const [leadSourceFilter, setLeadSourceFilter] = useState<'ALL' | 'GOOGLE_MAPS' | 'LINKEDIN'>('ALL');
   const [adminUserFilter, setAdminUserFilter] = useState<string>('ALL');
 
   // Inline Editing Lead Remarks
@@ -185,23 +191,20 @@ export default function OutreachDashboard() {
 
   // Selectable Export Fields
   const availableExportFields = [
-    { key: 'businessName', label: 'Business Name', defaultChecked: false },
-    { key: 'leadStatus', label: 'Sales Status', defaultChecked: false },
-    { key: 'remarks', label: 'Remarks / Notes', defaultChecked: false },
-    { key: 'category', label: 'Niche / Category', defaultChecked: false },
-    { key: 'city', label: 'City / Location', defaultChecked: false },
-    { key: 'formattedPhone', label: 'Phone (WhatsApp)', defaultChecked: false },
+    { key: 'businessName', label: 'Name / Business Name', defaultChecked: false },
+    { key: 'searchQuery', label: 'Target Search Query', defaultChecked: false },
+    { key: 'source', label: 'Lead Source', defaultChecked: false },
+    { key: 'designation', label: 'Designation / Role', defaultChecked: false },
+    { key: 'companyName', label: 'Company Name', defaultChecked: false },
+    { key: 'formattedPhone', label: 'Phone / Mobile', defaultChecked: false },
     { key: 'email', label: 'Email Address', defaultChecked: false },
+    { key: 'linkedinUrl', label: 'LinkedIn Profile URL', defaultChecked: false },
+    { key: 'city', label: 'City / Location', defaultChecked: false },
+    { key: 'address', label: 'Full Address', defaultChecked: false },
     { key: 'websiteUrl', label: 'Website URL', defaultChecked: false },
     { key: 'googleRating', label: 'Google Rating', defaultChecked: false },
-    { key: 'reviewCount', label: 'Review Count', defaultChecked: false },
-    { key: 'pitchAngle', label: 'Pitch Angle', defaultChecked: false },
-    { key: 'assignedTemplate', label: 'Assigned Meta Template', defaultChecked: false },
-    { key: 'isTemplateSent', label: 'Template Sent Status', defaultChecked: false },
-    { key: 'scrapedBy', label: 'Scraped By (Rep)', defaultChecked: false },
-    { key: 'auditSummary', label: 'Digital Footprint Audit', defaultChecked: false },
-    { key: 'personalizedPitch', label: 'Tailored Pitch Copy', defaultChecked: false },
-    { key: 'address', label: 'Full Address', defaultChecked: false },
+    { key: 'leadStatus', label: 'Sales Status', defaultChecked: false },
+    { key: 'remarks', label: 'Remarks / Notes', defaultChecked: false },
     { key: 'createdAt', label: 'Scraped Date & Time', defaultChecked: false },
   ];
 
@@ -395,12 +398,15 @@ export default function OutreachDashboard() {
   };
 
   // Fetch Dashboard Data with Pagination & Filters
-  const fetchDashboardData = async (targetPage: number = 1, currentStatus = leadStatusFilter, currentUserFilter = adminUserFilter) => {
+  const fetchDashboardData = async (targetPage: number = 1, currentStatus = leadStatusFilter, currentUserFilter = adminUserFilter, currentSource = leadSourceFilter) => {
     try {
       setLoading(true);
       let queryUrl = `/api/leads?page=${targetPage}&limit=20`;
       if (currentStatus && currentStatus !== 'ALL') {
         queryUrl += `&leadStatus=${currentStatus}`;
+      }
+      if (currentSource && currentSource !== 'ALL') {
+        queryUrl += `&source=${currentSource}`;
       }
       if (currentUser?.role === 'ADMIN' && currentUserFilter && currentUserFilter !== 'ALL') {
         queryUrl += `&userId=${currentUserFilter}`;
@@ -606,6 +612,52 @@ export default function OutreachDashboard() {
       });
     } catch (err) {
       console.error('Failed to update toggle:', err);
+    }
+  };
+
+  // Scraper Tab Mode: Google Maps vs LinkedIn
+  const [scraperSource, setScraperSource] = useState<'GOOGLE_MAPS' | 'LINKEDIN'>('GOOGLE_MAPS');
+  const [linkedinRole, setLinkedinRole] = useState('');
+  const [linkedinLocation, setLinkedinLocation] = useState('');
+  const [linkedinLimit, setLinkedinLimit] = useState(50);
+  const [runningLinkedin, setRunningLinkedin] = useState(false);
+
+  // Trigger LinkedIn Decision Makers Scraper
+  const handleTriggerLinkedin = async () => {
+    if (!linkedinRole.trim() || !linkedinLocation.trim()) return;
+    try {
+      setRunningLinkedin(true);
+      setPipelineLogs([
+        `[${new Date().toLocaleTimeString()}] 💼 Initiating LinkedIn Decision Maker Extraction...`,
+        `[${new Date().toLocaleTimeString()}] 🎯 Query: "${linkedinRole.trim()}" in "${linkedinLocation.trim()}"`,
+        `[${new Date().toLocaleTimeString()}] 🔒 Filter: Only keeping leads with verified Mobile Number or Email`,
+      ]);
+
+      const res = await fetch('/api/linkedin/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roleTitle: linkedinRole.trim(),
+          location: linkedinLocation.trim(),
+          maxResults: linkedinLimit,
+        }),
+      });
+
+      const data = await res.json();
+      if (data.success) {
+        setPipelineLogs((prev) => [
+          ...prev,
+          `[${new Date().toLocaleTimeString()}] ✅ ${data.message || 'LinkedIn Extraction Completed'}`,
+          `[${new Date().toLocaleTimeString()}] 📊 Added ${data.data?.totalSaved || 0} actionable contacts to CRM!`,
+        ]);
+        await fetchDashboardData(1);
+      } else {
+        setPipelineLogs((prev) => [...prev, `❌ Error: ${data.error}`]);
+      }
+    } catch (err: any) {
+      setPipelineLogs((prev) => [...prev, `❌ Network error: ${err.message}`]);
+    } finally {
+      setRunningLinkedin(false);
     }
   };
 
@@ -1092,63 +1144,158 @@ export default function OutreachDashboard() {
 
             {/* Run Controller & Realtime Activity Logs */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Left Column: Targeted Run Controller */}
+              {/* Left Column: Targeted Run Controller with Source Toggle */}
               <div className="lg:col-span-5 space-y-4">
                 <div className="p-6 rounded-3xl bg-white border border-slate-200/90 shadow-xs space-y-4">
-                  <div className="flex items-center gap-2">
-                    <div className="h-8 w-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center border border-sky-100">
-                      <Sparkles className="h-4 w-4" />
-                    </div>
-                    <h3 className="text-sm font-bold text-slate-900">Custom Campaign Scraper</h3>
-                  </div>
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    Target a specific business niche & locality. Scraped leads will automatically be tagged as owned by <strong>{currentUser?.name || currentUser?.email}</strong>.
-                  </p>
-
-                  <div className="space-y-3 pt-1">
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-1">Target Niche / Category</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Interior Designers, Cafes, Dental Clinics"
-                        value={customNiche}
-                        onChange={(e) => setCustomNiche(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-1">Target City / Locality</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Indiranagar Bangalore, Andheri West Mumbai"
-                        value={customLocation}
-                        onChange={(e) => setCustomLocation(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 block mb-1">Scrape Volume Limit</label>
-                      <input
-                        type="number"
-                        min="5"
-                        max="60"
-                        value={customScrapeLimit}
-                        onChange={(e) => setCustomScrapeLimit(parseInt(e.target.value, 10) || 20)}
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
-                      />
-                    </div>
-
+                  {/* Lead Source Switcher Tabs */}
+                  <div className="flex p-1 bg-slate-100 rounded-2xl gap-1">
                     <button
-                      onClick={() => handleTriggerAutopilot(true)}
-                      disabled={runningAutopilot || !customNiche.trim() || !customLocation.trim()}
-                      className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-600 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-sm shadow-sky-500/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      type="button"
+                      onClick={() => setScraperSource('GOOGLE_MAPS')}
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                        scraperSource === 'GOOGLE_MAPS'
+                          ? 'bg-white text-sky-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
                     >
-                      {runningAutopilot ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                      Start Custom Scraping Run
+                      <MapPin className="h-3.5 w-3.5 text-sky-600" />
+                      Google Maps
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScraperSource('LINKEDIN')}
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                        scraperSource === 'LINKEDIN'
+                          ? 'bg-white text-indigo-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Users className="h-3.5 w-3.5 text-indigo-600" />
+                      LinkedIn B2B
                     </button>
                   </div>
+
+                  {scraperSource === 'GOOGLE_MAPS' ? (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <div className="h-8 w-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center border border-sky-100">
+                          <Sparkles className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">Google Maps Business Scraper</h3>
+                          <p className="text-[11px] text-slate-500">Extract local businesses, ratings, mobile numbers & GMB emails.</p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Target Niche / Category</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Interior Designers, Cafes, Dental Clinics"
+                            value={customNiche}
+                            onChange={(e) => setCustomNiche(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Target City / Locality</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Pune, Indiranagar Bangalore, Andheri West"
+                            value={customLocation}
+                            onChange={(e) => setCustomLocation(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Scrape Volume Limit</label>
+                          <input
+                            type="number"
+                            min="10"
+                            max="1000"
+                            step="10"
+                            value={customScrapeLimit}
+                            onChange={(e) => setCustomScrapeLimit(parseInt(e.target.value, 10) || 20)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
+                          />
+                        </div>
+
+                        <button
+                          onClick={() => handleTriggerAutopilot(true)}
+                          disabled={runningAutopilot || !customNiche.trim() || !customLocation.trim()}
+                          className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-600 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-sm shadow-sky-500/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {runningAutopilot ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                          Start Google Maps Scraping Run
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <div className="h-8 w-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100">
+                          <Users className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">LinkedIn Decision Maker Scraper</h3>
+                          <p className="text-[11px] text-slate-500">Extracts founders & directors with verified mobile or email only.</p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Target Designation / Role</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Founder, Managing Director, CEO, Partner"
+                            value={linkedinRole}
+                            onChange={(e) => setLinkedinRole(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-100"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Target City / Region</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Pune, Mumbai, Bangalore, Delhi"
+                            value={linkedinLocation}
+                            onChange={(e) => setLinkedinLocation(e.target.value)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-100"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">Contact Target Volume</label>
+                          <input
+                            type="number"
+                            min="10"
+                            max="200"
+                            step="10"
+                            value={linkedinLimit}
+                            onChange={(e) => setLinkedinLimit(parseInt(e.target.value, 10) || 50)}
+                            className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-mono focus:outline-none focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-100"
+                          />
+                        </div>
+
+                        <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800">
+                          ⚡ <strong>Auto-Filter:</strong> Profiles without either a phone number or email will be automatically discarded.
+                        </div>
+
+                        <button
+                          onClick={handleTriggerLinkedin}
+                          disabled={runningLinkedin || !linkedinRole.trim() || !linkedinLocation.trim()}
+                          className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-600 text-white font-bold rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-sm shadow-indigo-500/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {runningLinkedin ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                          Start LinkedIn Contact Extraction
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1205,7 +1352,7 @@ export default function OutreachDashboard() {
                       value={adminUserFilter}
                       onChange={(e) => {
                         setAdminUserFilter(e.target.value);
-                        fetchDashboardData(1, leadStatusFilter, e.target.value);
+                        fetchDashboardData(1, leadStatusFilter, e.target.value, leadSourceFilter);
                       }}
                       className="bg-transparent text-slate-800 font-bold focus:outline-none cursor-pointer"
                     >
@@ -1219,6 +1366,24 @@ export default function OutreachDashboard() {
                   </div>
                 )}
 
+                {/* Source Filter (Google Maps vs LinkedIn) */}
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs">
+                  <span className="text-slate-500 font-semibold">Source:</span>
+                  <select
+                    value={leadSourceFilter}
+                    onChange={(e) => {
+                      const newSource = e.target.value as any;
+                      setLeadSourceFilter(newSource);
+                      fetchDashboardData(1, leadStatusFilter, adminUserFilter, newSource);
+                    }}
+                    className="bg-transparent text-slate-800 font-bold focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">🌐 All Channels</option>
+                    <option value="GOOGLE_MAPS">📍 Google Maps</option>
+                    <option value="LINKEDIN">💼 LinkedIn</option>
+                  </select>
+                </div>
+
                 {/* Status Filter */}
                 <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs">
                   <span className="text-slate-500 font-semibold">Status:</span>
@@ -1227,7 +1392,7 @@ export default function OutreachDashboard() {
                     onChange={(e) => {
                       const newStatus = e.target.value as any;
                       setLeadStatusFilter(newStatus);
-                      fetchDashboardData(1, newStatus, adminUserFilter);
+                      fetchDashboardData(1, newStatus, adminUserFilter, leadSourceFilter);
                     }}
                     className="bg-transparent text-slate-800 font-bold focus:outline-none cursor-pointer"
                   >
@@ -1255,13 +1420,14 @@ export default function OutreachDashboard() {
                 <table className="w-full text-left text-xs text-slate-700">
                   <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200 uppercase tracking-wider font-bold">
                     <tr>
-                      <th className="px-4 py-3.5">Business Name</th>
+                      <th className="px-4 py-3.5">Channel / Query</th>
+                      <th className="px-4 py-3.5">Name / Business</th>
                       <th className="px-4 py-3.5">Sales Status</th>
                       <th className="px-4 py-3.5 min-w-[200px]">Remarks / Notes</th>
                       {currentUser?.role === 'ADMIN' && <th className="px-4 py-3.5">Scraped By</th>}
-                      <th className="px-4 py-3.5">Niche & Locality</th>
+                      <th className="px-4 py-3.5">Niche / Designation</th>
                       <th className="px-4 py-3.5">Phone (WhatsApp)</th>
-                      <th className="px-4 py-3.5">Website Audit</th>
+                      <th className="px-4 py-3.5">Profile / Website</th>
                       <th className="px-4 py-3.5">Pitch Angle</th>
                       <th className="px-4 py-3.5">Template Sent?</th>
                       <th className="px-4 py-3.5 text-right">Actions</th>
@@ -1270,7 +1436,7 @@ export default function OutreachDashboard() {
                   <tbody className="divide-y divide-slate-100">
                     {leads.length === 0 ? (
                       <tr>
-                        <td colSpan={currentUser?.role === 'ADMIN' ? 10 : 9} className="text-center py-14 text-slate-400">
+                        <td colSpan={currentUser?.role === 'ADMIN' ? 11 : 10} className="text-center py-14 text-slate-400">
                           No leads found matching your criteria.
                         </td>
                       </tr>
@@ -1280,6 +1446,24 @@ export default function OutreachDashboard() {
                           key={lead.id}
                           className="hover:bg-slate-50/70 transition"
                         >
+                          {/* Channel / Query */}
+                          <td className="px-4 py-3">
+                            <div className="flex flex-col gap-1 items-start">
+                              <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                lead.source === 'LINKEDIN'
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}>
+                                {lead.source === 'LINKEDIN' ? '💼 LinkedIn' : '📍 Maps'}
+                              </span>
+                              {lead.searchQuery && (
+                                <span className="text-[10px] font-mono text-slate-500 max-w-[130px] truncate" title={`Search Query: "${lead.searchQuery}"`}>
+                                  "{lead.searchQuery}"
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
                           {/* Business Name */}
                           <td className="px-4 py-3 font-semibold text-slate-900">
                             <div className="flex items-center gap-1.5">
@@ -1291,6 +1475,11 @@ export default function OutreachDashboard() {
                                 </span>
                               )}
                             </div>
+                            {lead.companyName && (
+                              <div className="text-[11px] text-slate-500 font-normal">
+                                {lead.companyName}
+                              </div>
+                            )}
                             {lead.email && (
                               <div className="text-[10px] text-sky-700 font-mono truncate max-w-[160px]" title={lead.email}>
                                 {lead.email}
@@ -1377,9 +1566,11 @@ export default function OutreachDashboard() {
                             </td>
                           )}
 
-                          {/* Niche & Location */}
+                          {/* Niche & Location / Designation */}
                           <td className="px-4 py-3 text-slate-500 truncate max-w-[150px]">
-                            <div className="truncate text-slate-800 font-medium">{lead.category}</div>
+                            <div className="truncate text-slate-800 font-medium">
+                              {lead.designation || lead.category}
+                            </div>
                             <div className="text-[10px] text-slate-500 truncate">{lead.city || 'India'}</div>
                           </td>
 
@@ -1388,9 +1579,24 @@ export default function OutreachDashboard() {
                             {lead.formattedPhone || lead.phoneNumber || 'N/A'}
                           </td>
 
-                          {/* Website Audit */}
+                          {/* Website Audit or LinkedIn Profile */}
                           <td className="px-4 py-3">
-                            {lead.hasWebsite && lead.websiteUrl ? (
+                            {lead.source === 'LINKEDIN' ? (
+                              lead.linkedinUrl ? (
+                                <a
+                                  href={lead.linkedinUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-full border border-blue-200 transition max-w-[140px] truncate"
+                                  title={lead.linkedinUrl}
+                                >
+                                  <ExternalLink className="h-3 w-3 shrink-0" />
+                                  <span className="truncate">View LinkedIn</span>
+                                </a>
+                              ) : (
+                                <span className="text-[10px] text-slate-400 italic">No URL</span>
+                              )
+                            ) : lead.hasWebsite && lead.websiteUrl ? (
                               <a
                                 href={lead.websiteUrl.startsWith('http') ? lead.websiteUrl : `https://${lead.websiteUrl}`}
                                 target="_blank"
@@ -1844,13 +2050,35 @@ export default function OutreachDashboard() {
             <div className="bg-white border border-slate-200 rounded-3xl max-w-xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
               <div className="flex items-start justify-between">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    {selectedLead.businessName}
-                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 font-semibold">
-                      {selectedLead.category}
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                      {selectedLead.businessName}
+                    </h3>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                      selectedLead.source === 'LINKEDIN'
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    }`}>
+                      {selectedLead.source === 'LINKEDIN' ? '💼 LinkedIn Lead' : '📍 Google Maps Lead'}
                     </span>
-                  </h3>
-                  <p className="text-xs text-slate-500 flex items-center gap-2 mt-1 flex-wrap">
+                    <span className="text-xs px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 font-semibold">
+                      {selectedLead.designation || selectedLead.category}
+                    </span>
+                  </div>
+
+                  {selectedLead.companyName && (
+                    <p className="text-xs font-semibold text-slate-700 mt-0.5">
+                      Company: <span className="text-slate-900">{selectedLead.companyName}</span>
+                    </p>
+                  )}
+
+                  {selectedLead.searchQuery && (
+                    <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                      Search Query: <span className="text-sky-700 font-semibold">"{selectedLead.searchQuery}"</span>
+                    </p>
+                  )}
+
+                  <p className="text-xs text-slate-500 flex items-center gap-2 mt-1.5 flex-wrap">
                     <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {selectedLead.city || 'India'}</span>
                     <span>•</span>
                     <span className="font-mono font-semibold text-sky-700">Phone: {selectedLead.formattedPhone || selectedLead.phoneNumber}</span>
@@ -1860,6 +2088,21 @@ export default function OutreachDashboard() {
                         <span className="font-mono text-slate-700 flex items-center gap-1">
                           <Mail className="h-3 w-3" /> {selectedLead.email}
                         </span>
+                      </>
+                    )}
+                    {selectedLead.linkedinUrl && (
+                      <>
+                        <span>•</span>
+                        <a
+                          href={selectedLead.linkedinUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-1 underline"
+                          title="Open LinkedIn Profile"
+                        >
+                          <ExternalLink className="h-2.5 w-2.5" />
+                          <span>LinkedIn Profile</span>
+                        </a>
                       </>
                     )}
                     {selectedLead.websiteUrl && (

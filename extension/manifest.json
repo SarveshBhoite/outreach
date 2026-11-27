@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "Outreach Lead Extractor - Google Maps & LinkedIn",
+  "version": "1.0.0",
+  "description": "High-volume business and B2B contact scraper for Google Maps and LinkedIn with one-click export and CRM sync.",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "*://*.google.com/maps/*",
+    "*://*.google.co.in/maps/*",
+    "*://*.linkedin.com/*",
+    "http://localhost:3000/*",
+    "https://*.jisnudigital.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Outreach Lead Extractor"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.google.com/maps/*",
+        "*://*.google.co.in/maps/*"
+      ],
+      "js": ["maps_scraper.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.linkedin.com/*"
+      ],
+      "js": ["linkedin_scraper.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
