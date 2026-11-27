@@ -116,7 +116,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // Start Scraping
-  startBtn.addEventListener('click', () => {
+  startBtn.addEventListener('click', async () => {
     const targetCount = parseInt(leadCountInput.value, 10) || 50;
     resultsBox.style.display = 'none';
     progressBox.style.display = 'block';
@@ -126,17 +126,30 @@ document.addEventListener('DOMContentLoaded', async () => {
     startBtn.style.display = 'none';
     stopBtn.style.display = 'flex';
 
-    if (currentPlatform === 'GOOGLE_MAPS') {
-      chrome.tabs.sendMessage(activeTabId, {
-        action: 'START_MAPS_SCRAPING',
-        targetCount,
+    const scriptFile = currentPlatform === 'GOOGLE_MAPS' ? 'maps_scraper.js' : 'linkedin_scraper.js';
+    const actionName = currentPlatform === 'GOOGLE_MAPS' ? 'START_MAPS_SCRAPING' : 'START_LINKEDIN_SCRAPING';
+
+    try {
+      // Ensure the content script is active by injecting it on-demand
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTabId },
+        files: [scriptFile]
       });
-    } else if (currentPlatform === 'LINKEDIN') {
-      chrome.tabs.sendMessage(activeTabId, {
-        action: 'START_LINKEDIN_SCRAPING',
-        targetCount,
-      });
+    } catch (injErr) {
+      console.log('Script injection note:', injErr);
     }
+
+    // Send the start command
+    chrome.tabs.sendMessage(activeTabId, {
+      action: actionName,
+      targetCount,
+    }, (response) => {
+      if (chrome.runtime.lastError) {
+        progressStatus.innerText = `Connecting: ${chrome.runtime.lastError.message}. Please refresh the Google Maps tab.`;
+      } else if (response && response.status) {
+        progressStatus.innerText = `Status: ${response.status}...`;
+      }
+    });
   });
 
   // Stop Scraping
