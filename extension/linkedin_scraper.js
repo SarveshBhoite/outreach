@@ -116,64 +116,71 @@
     while (!shouldStop && collectedLeads.size < targetCount) {
       console.log('[Outreach] Starting search card scan...');
 
-      // Collect all profile link elements directly on the page
-      // On LinkedIn search, each candidate card has an anchor tag leading to their profile /in/slug
-      const allInLinks = Array.from(document.querySelectorAll('a[href*="/in/"]'));
-      console.log(`[Outreach] Found ${allInLinks.length} raw profile links on page.`);
+      // Find all main search result containers (each candidate is in an entity result card)
+      let candidateCards = Array.from(document.querySelectorAll(
+        'li.reusable-search__result-container, div[data-view-name*="result"], div[data-chameleon-result-urn], div.scaffold-layout__list-item'
+      ));
 
-      // Group links by their candidate card or distinct profile URL
-      const candidateCards = new Map();
-
-      for (const link of allInLinks) {
-        const rawHref = link.href || '';
-        const cleanUrl = rawHref.split('?')[0].replace(/\/+$/, '');
-        if (!cleanUrl.includes('/in/') || cleanUrl.endsWith('/in') || cleanUrl.includes('/overlay/')) continue;
-
-        // Find the outermost result container for this link
-        const card = link.closest(
-          'li, div[data-view-name*="result"], div[data-chameleon-result-urn], div.scaffold-layout__list-item, div.entity-result'
-        ) || link.parentElement?.parentElement;
-
-        if (card && !candidateCards.has(cleanUrl)) {
-          candidateCards.set(cleanUrl, { card, link, cleanUrl });
-        }
+      // Fallback: if class names are obfuscated, find the parent li/div of primary profile links
+      if (candidateCards.length === 0) {
+        const primaryLinks = Array.from(document.querySelectorAll('a[href*="/in/"]')).filter(
+          a => !a.closest('.entity-result__social-action, .search-snippets, div.t-12, div.t-black--light') &&
+               !a.innerText.includes('mutual connection')
+        );
+        const cardSet = new Set();
+        primaryLinks.forEach(link => {
+          const c = link.closest('li, div.scaffold-layout__list-item') || link.parentElement?.parentElement;
+          if (c) cardSet.add(c);
+        });
+        candidateCards = Array.from(cardSet);
       }
 
-      console.log(`[Outreach] Identified ${candidateCards.size} unique candidate cards.`);
+      console.log(`[Outreach] Identified ${candidateCards.length} candidate result cards.`);
 
-      if (candidateCards.size === 0) {
+      if (candidateCards.length === 0) {
         window.scrollBy(0, 600);
         await sleep(1500);
       }
 
-      for (const [cleanUrl, { card, link }] of candidateCards) {
+      for (const card of candidateCards) {
         if (collectedLeads.size >= targetCount || shouldStop) break;
-        if (collectedLeads.has(cleanUrl)) continue;
 
         try {
-          // Extract Name
+          // IMPORTANT: Find the PRIMARY candidate link in the title header
+          // Ignore mutual connection links (like Navin Kumar, Taufik Ansari, AkashRao Vichare)
+          const allLinks = Array.from(card.querySelectorAll('a[href*="/in/"]'));
+          const primaryTitleLink = allLinks.find(a => {
+            // Must NOT be inside a mutual connections footer, snippet, or social subtext
+            const isMutual = a.closest(
+              '.entity-result__simple-insight, .entity-result__badge, .reusable-search__insight, div[data-view-name*="insight"], .search-result__snippets, .t-12'
+            ) || a.innerText.includes('mutual') || a.parentElement?.innerText?.includes('mutual connection');
+            return !isMutual;
+          });
+
+          if (!primaryTitleLink) continue;
+
+          const rawHref = primaryTitleLink.href || '';
+          const cleanUrl = rawHref.split('?')[0].replace(/\/+$/, '');
+          if (!cleanUrl.includes('/in/') || cleanUrl.endsWith('/in') || cleanUrl.includes('/overlay/')) continue;
+          if (collectedLeads.has(cleanUrl)) continue;
+
+          // Extract PRIMARY candidate's Name (from the title heading, not mutual connection snippets)
           let fullName = '';
-          const nameSpan = card.querySelector(
-            'span[aria-hidden="true"], span.actor-name, a.app-aware-link span, div.t-roman span'
-          );
-          if (nameSpan && nameSpan.innerText.trim()) {
-            fullName = nameSpan.innerText.trim();
-          } else if (link.innerText && link.innerText.trim()) {
-            fullName = link.innerText.trim();
+          const nameContainer = primaryTitleLink.querySelector('span[aria-hidden="true"], span.actor-name') ||
+                                card.querySelector('.entity-result__title-text a span[aria-hidden="true"], .entity-result__title a');
+
+          if (nameContainer && nameContainer.innerText.trim()) {
+            fullName = nameContainer.innerText.trim();
+          } else {
+            fullName = primaryTitleLink.innerText.trim();
           }
 
-          // Clean up name
-          fullName = fullName.split('\n')[0].replace(/·.*$/, '').trim();
+          // Clean up name (remove '· 2nd', trailing degree signs, and newline garbage)
+          fullName = fullName.split('\n')[0].replace(/·.*$/, '').replace(/â¢.*$/, '').trim();
 
-          if (!fullName || fullName.toLowerCase().includes('linkedin member')) {
-            // Try extracting from card inner text
-            const cardLines = (card.innerText || '').split('\n').map(l => l.trim()).filter(Boolean);
-            if (cardLines.length > 0 && !cardLines[0].toLowerCase().includes('view')) {
-              fullName = cardLines[0].replace(/·.*$/, '').trim();
-            }
+          if (!fullName || fullName.toLowerCase().includes('linkedin member') || fullName.toLowerCase().includes('mutual connection')) {
+            continue;
           }
-
-          if (!fullName) continue;
 
           // Role / Headline
           let designation = '';
@@ -254,27 +261,63 @@
         }
       }
 
-      // Scroll to bottom to trigger next page or dynamic loading
-      window.scrollTo(0, document.body.scrollHeight - 400);
+      // Scroll down smoothly to render all results and bring pagination bar into view
+      window.scrollTo(0, document.body.scrollHeight - 300);
       await sleep(1500);
 
-      // If we haven't reached target, try clicking Next Page button
+      // If we haven't reached target, navigate to Next Page
       if (collectedLeads.size < targetCount && !shouldStop) {
-        const nextButton = document.querySelector(
-          'button[aria-label="Next"], button.artdeco-pagination__button--next'
+        // Look for multiple modern LinkedIn "Next" button patterns
+        const nextButton = (
+          document.querySelector('button[aria-label="Next"]') ||
+          document.querySelector('button.artdeco-pagination__button--next') ||
+          Array.from(document.querySelectorAll('button span, li.artdeco-pagination__indicator--number button')).find(
+            el => el.innerText.trim().toLowerCase() === 'next'
+          )?.closest('button') ||
+          // Fallback to the specific numbered page button: pageNum + 1
+          document.querySelector(`button[aria-label="Page ${pageNum + 1}"]`)
         );
-        if (nextButton && !nextButton.disabled) {
+
+        if (nextButton && !nextButton.disabled && !nextButton.classList.contains('artdeco-button--disabled')) {
           pageNum++;
           chrome.runtime.sendMessage({
             action: 'SCRAPE_PROGRESS',
             count: collectedLeads.size,
             target: targetCount,
-            status: `Navigating to search page ${pageNum}...`,
+            status: `Navigating to search page ${pageNum}... (${collectedLeads.size}/${targetCount} collected)`,
           });
+
+          // Scroll into view and click
+          nextButton.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          await sleep(500);
           nextButton.click();
-          await sleep(3500); // wait for page to render
+
+          // Wait for LinkedIn to load and render the next batch of candidates
+          await sleep(4000);
+          window.scrollTo(0, 0); // scroll to top of new page
+          await sleep(1000);
         } else {
-          console.log('[Outreach] No more search pages available on LinkedIn.');
+          // If no next button is found via DOM click, navigate via URL pagination parameter
+          try {
+            const currentUrl = new URL(window.location.href);
+            const currentPageParam = parseInt(currentUrl.searchParams.get('page') || '1', 10);
+            const nextPageNum = currentPageParam + 1;
+
+            if (nextPageNum <= 100) { // LinkedIn supports up to 100 pages
+              currentUrl.searchParams.set('page', String(nextPageNum));
+              chrome.runtime.sendMessage({
+                action: 'SCRAPE_PROGRESS',
+                count: collectedLeads.size,
+                target: targetCount,
+                status: `Loading page ${nextPageNum} via search URL...`,
+              });
+              window.location.href = currentUrl.toString();
+              return; // page will reload and resume
+            }
+          } catch (navErr) {
+            console.log('[Outreach] Pagination navigation finished:', navErr);
+          }
+          console.log('[Outreach] End of LinkedIn search pages reached.');
           break;
         }
       }
